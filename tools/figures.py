@@ -58,7 +58,7 @@ def adaptation():
 def slices():
     style()
     snaps = d[f"snaps_{seeds[0]}"] / 255.0
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.55), layout="constrained")
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.64), layout="constrained")
     total = len(d[f"bvtv_{seeds[0]}"])
     titles = ["Random sponge", f"After {adapt} steps, load vertical", f"{total - adapt} steps after a 45° turn"]
     for ax, s, t in zip(axes, snaps, titles):
