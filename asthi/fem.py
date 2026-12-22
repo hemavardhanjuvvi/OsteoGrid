@@ -12,7 +12,7 @@ xx, yy, zz, yz, xz, xy with engineering shear strains.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numba as nb
 import numpy as np
@@ -68,14 +68,14 @@ def _apply(e, ke, u, out):
         for ii in nb.prange(nx // 2):
             i = 2 * ii + colour
             i1 = i + 1 if i + 1 < nx else 0
-            ue = np.empty(24)
-            fe = np.empty(24)
+            ue = np.empty(24, u.dtype)
+            fe = np.empty(24, u.dtype)
             for j in range(ny):
                 j1 = j + 1 if j + 1 < ny else 0
                 for k in range(nz):
-                    ee = e[i, j, k]
-                    if ee == 0:
+                    if e[i, j, k] == 0:
                         continue
+                    ee = ue.dtype.type(e[i, j, k])
                     k1 = k + 1 if k + 1 < nz else 0
                     for c in range(3):
                         ue[c] = u[i, j, k, c]
@@ -110,7 +110,7 @@ def _apply_coarse(km, u, out):
     for colour in range(2):
         for ii in nb.prange(nx // 2):
             i = 2 * ii + colour
-            ue = np.empty(24, np.float64)
+            ue = np.empty(24, u.dtype)
             for j in range(ny):
                 for k in range(nz):
                     m = km[i, j, k]
@@ -127,6 +127,53 @@ def _apply_coarse(km, u, out):
                             for b in range(24):
                                 s += m[3 * a + c, b] * ue[b]
                             out[x, y, z, c] += s
+
+
+@nb.njit(parallel=True, fastmath=True, cache=True)
+def _apply_first(e, pkp, u, out):
+    """out = P' K P u on the first coarse grid, straight from the voxels.
+
+    ``pkp[a]`` is what child voxel ``a`` adds to its parent brick at unit modulus, so nothing has to
+    be stored per brick. A solid brick uses the sum of the eight.
+    """
+    nx, ny, nz = out.shape[:3]
+    solid = pkp.sum(axis=0)
+    out[:] = 0
+    for colour in range(2):
+        for ii in nb.prange(nx // 2):
+            i = 2 * ii + colour
+            ue, fe, w = np.empty(24, u.dtype), np.empty(24, u.dtype), np.empty(8, u.dtype)
+            for j in range(ny):
+                for k in range(nz):
+                    lo, hi = np.inf, 0.0
+                    for a in range(8):
+                        v = e[2 * i + (a >> 2), 2 * j + ((a >> 1) & 1), 2 * k + (a & 1)]
+                        w[a] = v
+                        lo, hi = min(lo, v), max(hi, v)
+                    if hi == 0:
+                        continue
+                    for a in range(8):
+                        x, y, z = (i + (a >> 2)) % nx, (j + ((a >> 1) & 1)) % ny, (k + (a & 1)) % nz
+                        for c in range(3):
+                            ue[3 * a + c] = u[x, y, z, c]
+                    fe[:] = 0
+                    if lo == hi:
+                        for b in range(24):
+                            t = w[0] * ue[b]
+                            for r in range(24):
+                                fe[r] += solid[b, r] * t
+                    else:
+                        for a in range(8):
+                            if w[a] == 0:
+                                continue
+                            for b in range(24):
+                                t = w[a] * ue[b]
+                                for r in range(24):
+                                    fe[r] += pkp[a, b, r] * t
+                    for a in range(8):
+                        x, y, z = (i + (a >> 2)) % nx, (j + ((a >> 1) & 1)) % ny, (k + (a & 1)) % nz
+                        for c in range(3):
+                            out[x, y, z, c] += fe[3 * a + c]
 
 
 def _child_interpolation() -> np.ndarray:
@@ -193,6 +240,15 @@ def _scatter(e: np.ndarray, fe: np.ndarray) -> np.ndarray:
     return out
 
 
+def _sum_corners(c: np.ndarray) -> np.ndarray:
+    """Add per-brick corner values, shape (nx, ny, nz, 24), into a nodal field."""
+    return sum(np.roll(c[..., 3 * a : 3 * a + 3].astype(float), tuple(n), (0, 1, 2)) for a, n in enumerate(NODES))
+
+
+def _can_halve(shape) -> bool:
+    return all(n % 4 == 0 and n > 4 for n in shape)
+
+
 @nb.njit(parallel=True, fastmath=True, cache=True)
 def _restrict(f, out):
     """Transpose of trilinear interpolation, on a periodic grid."""
@@ -242,25 +298,65 @@ def _axpy(alpha, x, y):
         b[i] += alpha * a[i]
 
 
+@nb.njit(parallel=True, fastmath=True, cache=True)
+def _smooth(b, ku, inv, d, u, keep, go):
+    """d = keep d + go D^-1 (b - K u), then u += d."""
+    nx, ny, nz, nc = u.shape
+    for i in nb.prange(nx):
+        for j in range(ny):
+            for k in range(nz):
+                for c in range(nc):
+                    d[i, j, k, c] = keep * d[i, j, k, c] + go * inv[i, j, k, c] * (b[i, j, k, c] - ku[i, j, k, c])
+                    u[i, j, k, c] += d[i, j, k, c]
+
+
 @dataclass
 class _Level:
+    """One grid of the preconditioner, in single precision."""
+
     shape: tuple
     apply: Callable  # apply(u, out) sets out = K u
     inv_diag: np.ndarray
-    r: np.ndarray = field(repr=False)
-    t: np.ndarray = field(repr=False)
-    smooth: int = 2
+    degree: int = 3
+    span: float = 15.0  # smooth the part of the spectrum within this factor of the top
+    top: float = 0.0  # largest eigenvalue of D^-1 K
+    inverse: np.ndarray | None = None  # of the coarsest grid, when it is small enough
 
-    def jacobi(self, b, u, steps, from_zero=False):
-        """Damped Jacobi. The same number of sweeps before and after keeps the V-cycle symmetric."""
-        for s in range(steps):
-            if s == 0 and from_zero:
-                u[:] = 0.5 * self.inv_diag * b
-                continue
-            self.apply(u, self.t)
-            u += 0.5 * self.inv_diag * (b - self.t)
+    def __post_init__(self):
+        self.b, self.u, self.t, self.d = (np.zeros((*self.shape, 3), np.float32) for _ in range(4))
+        x = np.random.default_rng(0).standard_normal((*self.shape, 3)).astype(np.float32)
+        for _ in range(12):  # power iteration
+            x *= self.inv_diag > 0
+            size = float(np.sqrt(_dot(x, x)))
+            x /= size
+            self.apply(x, self.t)
+            x = self.inv_diag * self.t
+            self.top = float(np.sqrt(_dot(x, x)))
 
+    def smooth(self, from_zero: bool) -> None:
+        """Chebyshev polynomial in D^-1 K, aimed at the upper part of the spectrum.
 
+        Before and after the coarse correction it is the same polynomial, so the V-cycle stays
+        symmetric, which conjugate gradients need.
+        """
+        hi = 1.15 * self.top  # power iteration approaches from below
+        lo = hi / self.span
+        theta, delta = (hi + lo) / 2, (hi - lo) / 2
+        rho = delta / theta
+        self.d[:] = 0
+        if from_zero:
+            self.u[:] = 0
+            self.t[:] = 0
+        else:
+            self.apply(self.u, self.t)
+        keep, go = np.float32(0), np.float32(1 / theta)
+        for k in range(self.degree):
+            if k:
+                self.apply(self.u, self.t)
+                new = 1 / (2 * theta / delta - rho)
+                keep, go = np.float32(new * rho), np.float32(2 * new / delta)
+                rho = new
+            _smooth(self.b, self.t, self.inv_diag, self.d, self.u, keep, go)
 
 
 class PeriodicCell:
@@ -281,78 +377,117 @@ class PeriodicCell:
         self.scale = e.max()  # solve in units of the stiffest voxel
         self.ke, self.fe, self.b0 = element_matrices(nu)
         self.e = e / self.scale
+        ke32 = self.ke.astype(np.float32)
         # Bound to the arrays, not to self: a reference cycle would keep every old cell in memory.
         self.levels = [self._level(self.shape, _scatter(self.e, np.diag(self.ke).copy()),
-                                   lambda u, out, e=self.e, ke=self.ke: _apply(e, ke, u, out))]  # fmt: skip
+                                   lambda u, out, e=self.e, ke=ke32: _apply(e, ke, u, out))]  # fmt: skip
         self._coarsen()
         self.iterations = 0
 
     def _coarsen(self) -> None:
-        """Galerkin coarse operators: K_coarse = P' K P, kept as one 24 x 24 matrix per brick.
+        """Galerkin coarse operators, K_coarse = P' K P.
 
         Averaging the moduli instead would let thin struts look like a stiff continuum, and the
-        coarse grids would stop helping.
+        coarse grids would stop helping. From the second coarse grid on, each brick keeps its own
+        24 x 24 matrix. On the first one those would take most of the memory, so there the bricks
+        are put together from their voxels each time, and exist only a slab at a time in set-up.
         """
-        p, shape, km = _child_interpolation(), self.shape, None
-        while all(n % 4 == 0 and n > 4 for n in shape):
-            shape = tuple(n // 2 for n in shape)
-            out = np.empty((*shape, 24, 24), np.float32)
-            if km is None:
-                _galerkin_first(self.e, np.einsum("cda,de,ceb->cab", p, self.ke, p), out)
-            else:
-                _galerkin_next(km, p, out)
-            km = out
-            diag = np.zeros((*shape, 3))
-            d = np.einsum("...aa->...a", km).astype(float)
-            for a, n in enumerate(NODES):
-                diag += np.roll(d[..., 3 * a : 3 * a + 3], tuple(n), (0, 1, 2))
+        if not _can_halve(self.shape):
+            self._finish_coarsest()
+            return
+        p = _child_interpolation()
+        pkp = np.einsum("cda,de,ceb->cab", p, self.ke, p)
+        nx, ny, nz = shape = tuple(n // 2 for n in self.shape)
+        deeper = _can_halve(shape)
+        km = np.empty((nx // 2, ny // 2, nz // 2, 24, 24), np.float32) if deeper else None
+        corner = np.empty((*shape, 24))
+        for i in range(0, nx, 2):
+            slab = np.empty((min(2, nx - i), ny, nz, 24, 24), np.float32)
+            _galerkin_first(self.e[2 * i : 2 * i + 4], pkp, slab)
+            corner[i : i + 2] = np.einsum("...aa->...a", slab)
+            if deeper:
+                _galerkin_next(slab, p, km[i // 2 : i // 2 + 1])
+        pkp32 = pkp.astype(np.float32)
+        self.levels.append(self._level(shape, _sum_corners(corner),
+                                       lambda u, out, e=self.e, m=pkp32: _apply_first(e, m, u, out)))  # fmt: skip
+        while deeper:
+            shape = km.shape[:3]
+            diag = _sum_corners(np.einsum("...aa->...a", km))
             self.levels.append(self._level(shape, diag, lambda u, out, m=km: _apply_coarse(m, u, out)))
-        self.levels[-1].smooth = 40
+            deeper = _can_halve(shape)
+            if deeper:
+                nxt = np.empty((*(n // 2 for n in shape), 24, 24), np.float32)
+                _galerkin_next(km, p, nxt)
+                km = nxt
+        self._finish_coarsest()
+
+    def _finish_coarsest(self) -> None:
+        """Invert the coarsest grid outright if it is small. Otherwise smooth it hard."""
+        lv = self.levels[-1]
+        n = 3 * int(np.prod(lv.shape))
+        if n > 1500:
+            lv.degree, lv.span = 40, 1000.0
+            return
+        k, x = np.empty((n, n)), np.zeros((*lv.shape, 3), np.float32)
+        for i in range(n):
+            x.flat[i] = 1
+            lv.apply(x, lv.t)
+            k[i] = lv.t.ravel()
+            x.flat[i] = 0
+        w, v = np.linalg.eigh((k + k.T) / 2)
+        w = np.where(w > 1e-5 * w.max(), 1 / np.maximum(w, 1e-300), 0)  # rigid shifts and empty nodes
+        lv.inverse = ((v * w) @ v.T).astype(np.float32)
 
     @staticmethod
     def _level(shape, d, apply) -> _Level:
-        inv = np.divide(1.0, d, out=np.zeros_like(d), where=d > 1e-14 * d.max())
-        z = np.zeros((*shape, 3))
-        return _Level(shape, apply, inv, z, z.copy())
+        inv = np.divide(1.0, d, out=np.zeros_like(d), where=d > 1e-14 * d.max()).astype(np.float32)
+        return _Level(shape, apply, inv)
 
-    def _vcycle(self, k: int, b: np.ndarray, u: np.ndarray) -> None:
+    def _vcycle(self, k: int = 0) -> None:
+        """Improve levels[k].u, from zero, as a solution of K u = levels[k].b."""
         lv = self.levels[k]
-        lv.jacobi(b, u, lv.smooth, from_zero=True)
+        if lv.inverse is not None:
+            lv.u[:] = (lv.inverse @ lv.b.ravel()).reshape(lv.u.shape)
+            return
+        lv.smooth(from_zero=True)
         if k + 1 == len(self.levels):
             return
-        lv.apply(u, lv.t)
-        lv.r[:] = b - lv.t
-        nxt = self.levels[k + 1]
-        rc, uc = np.empty((*nxt.shape, 3)), np.empty((*nxt.shape, 3))
-        _restrict(lv.r, rc)
-        self._vcycle(k + 1, rc, uc)
-        _prolong_add(uc, u)
-        lv.jacobi(b, u, lv.smooth)
+        lv.apply(lv.u, lv.t)
+        np.subtract(lv.b, lv.t, out=lv.t)
+        _restrict(lv.t, self.levels[k + 1].b)
+        self._vcycle(k + 1)
+        _prolong_add(self.levels[k + 1].u, lv.u)
+        lv.smooth(from_zero=False)
+
+    def _precondition(self, r, z) -> None:
+        size = np.abs(r).max() or 1.0  # keeps single precision in range
+        self.levels[0].b[:] = r / size
+        self._vcycle()
+        np.multiply(self.levels[0].u, size, out=z)
 
     def solve(self, strain, tol: float = 1e-6, u0: np.ndarray | None = None, max_iter: int = 2000) -> np.ndarray:
         """Periodic displacement fluctuation caused by a uniform macroscopic strain (Voigt)."""
-        top = self.levels[0]
         b = -_scatter(self.e, self.fe @ np.asarray(strain, float))
         u = np.zeros_like(b) if u0 is None else u0.copy()
         r, z, q = b.copy(), np.empty_like(b), np.empty_like(b)
         if u0 is not None:
-            top.apply(u, q)
+            _apply(self.e, self.ke, u, q)
             r -= q
         norm = np.sqrt(_dot(b, b))
         self.iterations = 0
         if norm < 1e-13 * np.abs(self.fe @ np.asarray(strain, float)).max() * np.sqrt(b.size):
             return u * 0  # uniform material: no fluctuation
-        self._vcycle(0, r, z)
+        self._precondition(r, z)
         p, rz = z.copy(), _dot(r, z)
         while np.sqrt(_dot(r, r)) > tol * norm:
             if self.iterations >= max_iter:
                 raise RuntimeError(f"no convergence in {max_iter} iterations")
             self.iterations += 1
-            top.apply(p, q)
+            _apply(self.e, self.ke, p, q)
             alpha = rz / _dot(p, q)
             _axpy(alpha, p, u)
             _axpy(-alpha, q, r)
-            self._vcycle(0, r, z)
+            self._precondition(r, z)
             new = _dot(r, z)
             p *= new / rz
             p += z

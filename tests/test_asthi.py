@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import gc
 import itertools
+import tracemalloc
 import weakref
 
 import numpy as np
@@ -10,6 +11,7 @@ import scipy.sparse.linalg as spla
 
 from asthi import Bone, Mechanostat, PeriodicCell, angle_between, compress, fabric, largest_component, rotate_stress
 from asthi.fem import NODES, element_matrices, isotropic
+from asthi.remodel import sharpen
 
 RNG = np.random.default_rng(0)
 
@@ -205,14 +207,37 @@ def test_a_plate_grows_to_the_predicted_thickness():
 
 
 def test_remodelling_only_touches_surfaces():
-    d = np.zeros((8, 8, 16))
-    d[:, :, :9] = 1
+    d = np.zeros((8, 8, 32))
+    d[:, :, 4:20] = 1
     bone = Bone(d.copy(), [(np.array([-1.0, 0, 0, 0, 0, 0]), 1.0)])
     bone._modulus_map = lambda: np.maximum(bone.density, 1e-6) * bone.modulus
     bone.step()
-    changed = np.unique(np.nonzero(bone.density != d)[2])
-    assert set(changed) <= {0, 8, 9, 15}
-    assert len(changed)
+    changed = set(np.unique(np.nonzero(np.abs(bone.density - d) > 1e-3)[2]))
+    assert changed and changed <= {2, 3, 4, 5, 6, 17, 18, 19, 20, 21}
+
+
+def test_sharpening_keeps_volume_and_a_thin_surface():
+    """Smear a wall by diffusion. Sharpening must bring its surface back to about two voxels."""
+    d = np.zeros((8, 8, 32))
+    d[:, :, 10:22] = 1
+    f = d
+    for _ in range(12):
+        f = 0.5 * f + 0.25 * (np.roll(f, 1, 2) + np.roll(f, -1, 2))
+    g = sharpen(f, sweeps=200)
+    width = lambda x: 1 / np.abs(np.diff(x[0, 0])).max()  # noqa: E731  voxels from bone to marrow
+    assert g.sum() == pytest.approx(f.sum(), rel=1e-9)
+    assert width(f) > 5 and width(g) < 2.7
+    assert np.abs(g - d).sum() < np.abs(f - d).sum()
+
+
+def test_memory_per_voxel():
+    e = gyroid(64, 0.3)
+    tracemalloc.start()
+    cell = PeriodicCell(e)
+    cell.solve([0, 0, 1, 0, 0, 0])
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak / e.size < 400
 
 
 def test_even_sizes_only():

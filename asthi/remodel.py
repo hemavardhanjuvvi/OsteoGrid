@@ -105,8 +105,30 @@ class Bone:
     def step(self, dt: float = 0.5) -> Record:
         """Move the bone surface by dt x velocity (in voxels)."""
         v = self.rule.velocity(self.stimulus())
-        self.density = np.clip(self.density + dt * v * _upwind_gradient(self.density, v), 0, 1)
+        moved = np.clip(self.density + dt * v * _upwind_gradient(self.density, v), 0, 1)
+        self.density = sharpen(moved)
         return self.history[-1]
+
+
+def sharpen(f: np.ndarray, sweeps: int = 4, width: float = 0.5, dt: float = 0.1) -> np.ndarray:
+    """Undo the smearing that moving a surface on a grid causes, without changing the bone volume.
+
+    Solves df/dt + div(f (1 - f) n) = width lap(f), after Olsson & Kreiss (2005,
+    doi:10.1016/j.jcp.2005.04.007): bone is pushed up its own gradient until the surface is about
+    two voxels wide. Fluxes are exchanged between neighbours, so the total is conserved;
+    half a voxel is the smallest width for which the scheme stays between 0 and 1.
+    """
+    g = np.stack([(np.roll(f, -1, a) - np.roll(f, 1, a)) / 2 for a in range(3)])
+    n = g / np.maximum(np.sqrt((g**2).sum(0)), 1e-3)  # fades out where there is no surface
+    for _ in range(sweeps):
+        out = f.copy()
+        for a in range(3):
+            up = np.roll(f, -1, a)
+            mid = 0.5 * (f + up)
+            flux = mid * (1 - mid) * 0.5 * (n[a] + np.roll(n[a], -1, a)) - width * (up - f)
+            out -= dt * (flux - np.roll(flux, 1, a))
+        f = out
+    return np.clip(f, 0, 1)
 
 
 def _upwind_gradient(f: np.ndarray, v: np.ndarray) -> np.ndarray:

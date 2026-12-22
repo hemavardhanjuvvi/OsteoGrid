@@ -4,23 +4,25 @@
 
 **Finite elements on bone images, and a model of bone changing shape to carry its load.**
 
-A micro-CT scan of trabecular bone is a few hundred million voxels. Turning that into a stiffness matrix usually means a cluster: assembling the matrix alone would need tens of gigabytes. Asthi never assembles it. Every voxel is the same little brick, so one 24 × 24 matrix describes them all, and a geometric multigrid solves the whole image in a few dozen iterations on a laptop.
+A micro-CT scan of trabecular bone can hold a hundred million voxels, and assembling its stiffness matrix would take far more memory than the image. Asthi never assembles it. Every voxel is the same little brick, so one 24 × 24 matrix describes them all, and multigrid does the rest. A 128³ image, two million voxels, is solved in under 1 GB on two cores.
 
-That makes a second thing possible. If one stiffness solve takes a second, you can do a few hundred of them and let the bone rebuild itself between solves: resorb where it is idle, lay down where it is strained. That is the mechanostat, and this is what it does to a random sponge.
+Fast solves make a second thing possible: solve, let the bone change a little, solve again. Bone goes where it is idle and grows where it is strained. That rule is called the mechanostat, and this is what it does to a random sponge.
 
-![Three slices: a random sponge, the same block aligned into vertical struts, and after the load turns](docs/slices.png)
+![A random sponge; the same block with vertical struts; the block after the load turned 45 degrees, with struts along the new load](docs/slices.png)
 
 ## What the model does with a load
 
-![Bone fraction, anisotropy, stiffness and trabecular angle against remodelling step](docs/adaptation.png)
+![Bone fraction, stiffness and grain angle against remodelling step, for three random starts](docs/adaptation.png)
 
-Starting from an isotropic sponge at 35 % bone, under a vertical load three times stronger than the two sideways loads:
+Three different random sponges, 48³ voxels, each at 35 % bone. The main load wanders by 15° either way, as steps do, with weaker loads across it.
 
-- **It throws away more than half the bone** (35 % to 15 %) and comes out **stiffer along the load** (1090 to 1350 MPa) and **half as stiff across it** (1140 to 570 MPa). Nobody told it which way to point; the load did.
-- **The trabeculae line up with the load within 1 degree**, from 62 degrees away at the start.
-- **Then the load turns 40 degrees, and the struts do not follow it.** Over a hundred more steps the main axis moves only 4 degrees. What changes instead is the bracing: stiffness across the old axis climbs straight back from 570 to 1220 MPa. The block answers a new load by propping up what it already has, not by rebuilding.
+- **Half the bone goes and the block gets no weaker along the load.** After 50 steps 19 % bone is left. Stiffness along the load is 1300 to 1340 MPa, up from 1110 to 1280. Across it, stiffness falls by about half.
+- **The struts line up with the load to within 2°** in all three, from wherever they started.
+- **When the load turns 45°, the grain follows.** It covers half the angle in 8 to 12 steps, then slows down. After 150 steps it has turned 37° to 43°. The block is now stiffer along the new load (1350 to 1430 MPa) than along the old one (900 to 1000 MPa).
 
-That last point is a model result, not a measurement, and it depends on things I did not calibrate — see the limits below. It is the kind of question this code exists to ask.
+**Correction.** An earlier version of this page said the struts brace themselves and do not turn. That was wrong. It rested on one run with a 40° turn, and the block repeats in all directions, so straight struts can only join up across its edges at certain angles. 40° is not one of them. The box was holding the struts, not the biology. The model now uses 45° and three starts, and each step keeps the bone surface sharp instead of letting it smear.
+
+This is still a model result, not a measurement. See the limits below.
 
 ## Use it
 
@@ -58,11 +60,21 @@ Stresses are in MPa in Voigt order, each with how many cycles it gets relative t
 
 ## How it works
 
-- **Matrix-free.** `K u` is computed brick by brick with one shared element matrix. Memory is six doubles per voxel, not a sparse matrix: a 256³ image needs about 400 MB.
-- **Multigrid, built the right way.** Coarse grids use Galerkin operators, `P' K P`, kept as one 24 × 24 matrix per coarse brick. Averaging the moduli instead would make a thin strut look like a weak continuum and the coarse grids would stop helping. Iteration counts hold steady as the image grows: 16 at 16³, 15 at 64³ for the same structure.
+- **Matrix-free.** `K u` is computed brick by brick with one shared element matrix. A solve needs less than 400 bytes per voxel at its peak, and a test holds it to that. By that measure a 256³ image needs about 6 GB; I have run up to 128³.
+- **Multigrid, built the right way.** Coarse grids use Galerkin operators, `P' K P`. Averaging the moduli instead would make a thin strut look like a weak continuum, and the coarse grids would stop helping. The smoother is a Chebyshev polynomial, and the coarsest grid is solved exactly.
 - **Periodic.** The cube repeats in every direction, which is what you want for a stiffness matrix. `compress` builds the laboratory test out of it instead, by mirroring the sample so the platens become symmetry planes and leaving a gap so the sides are free.
-- **Surfaces only.** Bone is added and removed at surfaces, by moving them along the sign of the stimulus with an upwind gradient. Nothing appears in the middle of the marrow.
+- **Surfaces only.** Bone is added and removed at surfaces, by moving them with an upwind gradient. Nothing appears in the middle of the marrow. After each move the surface is sharpened back to about two voxels without changing the amount of bone.
 - The hot loops are Numba, threaded over slabs so no two threads touch the same node.
+
+One load, solved to 10⁻⁶ on two cores of a 2.3 GHz Xeon, at 25 % bone:
+
+| Image | Smooth sheets, the same shape in finer voxels | Struts 2 to 3 voxels thick |
+|---|---|---|
+| 32³ | 11 iterations, 0.2 s | 19 iterations, 0.3 s |
+| 64³ | 10 iterations, 1.5 s | 40 iterations, 5 s |
+| 128³ | 9 iterations, 9 s | 50 iterations, 56 s |
+
+The right-hand column is the hard case, because a strut two voxels thick disappears on the coarse grids.
 
 ## What the tests check
 
@@ -75,11 +87,14 @@ Stresses are in MPa in Voigt order, each with how many cycles it gets relative t
 | Tissue energy against work done by the macroscopic stress (Hill's condition) | 10⁻⁹ |
 | Stiffness rotates when the image is rotated | 10⁻⁶ |
 | A plate under in-plane load grows to the thickness the mechanostat implies | 3 % |
-| Multigrid iterations against resolution, 16³ to 64³ | no growth |
+| Multigrid iterations for one shape in finer voxels, 16³ to 64³ | no growth |
+| Sharpening a smeared surface | volume kept to 10⁻⁹ |
+| Peak memory of a solve | under 400 bytes per voxel |
 
 ## Limits
 
-- **The mechanostat is not calibrated.** The setpoint, the lazy zone and the sensing distance are mine, not fitted to anything. They set how fast and how far the structure moves, and the reorientation result above is sensitive to them: in a smaller run, a narrower lazy zone made the structure *less* able to follow the turned load, not more. Treat the adaptation as a demonstration of the mechanism, not a prediction.
+- **The mechanostat is not calibrated.** The setpoint, the lazy zone and the sensing distance are mine, not fitted to anything. They set how fast and how far the structure moves. A step is not a number of days.
+- **The block is small.** At 48³ it holds only a few struts, some just one or two voxels thick, and those look dotted in the picture above. Because it repeats, it still favours struts that can join up across its edges. Do not read the last few degrees of the grain angle as biology.
 - Tissue is linear elastic and isotropic, one modulus for all of it. Real bone is anisotropic at tissue level and damages.
 - Grey voxels are treated as a weaker solid in proportion to density. Below 0.05 they are holes, so a dissolving strut vanishes rather than thinning to a film.
 - Loads are static stresses with cycle weights. Nothing here knows about fatigue, remodelling rate per bone surface, or the cells.
