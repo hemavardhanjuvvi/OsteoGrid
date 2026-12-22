@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "asthi-sim"
+name = "osteogrid-sim"
 version = "0.3.0"
 description = "Voxel finite elements and load-driven remodelling of trabecular bone."
 readme = "README.md"
@@ -17,10 +17,10 @@ dependencies = ["numpy>=1.24", "scipy>=1.10", "numba>=0.59"]
 test = ["pytest", "ruff", "matplotlib"]
 
 [project.urls]
-Homepage = "https://github.com/hemu171/Asthi"
+Homepage = "https://github.com/hemu171/OsteoGrid"
 
 [tool.setuptools]
-packages = ["asthi"]
+packages = ["osteogrid"]
 
 [tool.ruff]
 line-length = 120

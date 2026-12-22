@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-from asthi import Bone, Mechanostat, angle_between, largest_component, rotate_stress
+from osteogrid import Bone, Mechanostat, angle_between, largest_component, rotate_stress
 
 MAIN, SIDE, SPREAD = -1.5, -0.45, 15  # MPa, MPa, degrees
 

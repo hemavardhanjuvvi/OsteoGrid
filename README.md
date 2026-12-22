@@ -1,16 +1,16 @@
-# Asthi
+# OsteoGrid
 
-[![Tests](https://github.com/hemu171/Asthi/actions/workflows/test.yml/badge.svg)](https://github.com/hemu171/Asthi/actions/workflows/test.yml) ![Licence: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/licence-PolyForm%20Noncommercial%201.0.0-blue)
+[![Tests](https://github.com/hemu171/OsteoGrid/actions/workflows/test.yml/badge.svg)](https://github.com/hemu171/OsteoGrid/actions/workflows/test.yml) ![Licence: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/licence-PolyForm%20Noncommercial%201.0.0-blue)
 
 **Finite elements on bone images, and a model of bone changing shape to carry its load.**
 
-A micro-CT scan of trabecular bone can hold a hundred million voxels, and assembling its stiffness matrix would take far more memory than the image. Asthi never assembles it. Every voxel is the same little brick, so one 24 × 24 matrix describes them all, and multigrid does the rest. A 128³ image, two million voxels, is solved in under 1 GB on two cores.
+A micro-CT scan of trabecular bone can hold a hundred million voxels, and assembling its stiffness matrix would take far more memory than the image. OsteoGrid never assembles it. Every voxel is the same little brick, so one 24 × 24 matrix describes them all, and multigrid does the rest. A 128³ image, two million voxels, is solved in under 1 GB on two cores.
 
 Fast solves make a second thing possible: solve, let the bone change a little, solve again. Bone goes where it is idle and grows where it is strained. That rule is called the mechanostat, and this is what it does to a random sponge. The load turns by 45° a quarter of the way through.
 
 ![A block of simulated bone in 3D, thinning out, lining up with a vertical load and then turning with it](docs/bone.gif)
 
-**Turn it yourself: [hemu171.github.io/Asthi](https://hemu171.github.io/Asthi/).** The same run in 3D, in your browser.
+**Turn it yourself: [hemu171.github.io/OsteoGrid](https://hemu171.github.io/OsteoGrid/).** The same run in 3D, in your browser.
 
 ![A random sponge; the same block with vertical struts; the block after the load turned 45 degrees, with struts along the new load](docs/slices.png)
 
@@ -31,12 +31,12 @@ This is still a model result, not a measurement. See the limits below.
 ## Use it
 
 ```sh
-pip install git+https://github.com/hemu171/Asthi
+pip install git+https://github.com/hemu171/OsteoGrid
 ```
 
 ```python
 import numpy as np
-from asthi import PeriodicCell, compress, fabric
+from osteogrid import PeriodicCell, compress, fabric
 
 image = np.load("scan.npy")                 # 0 for marrow, Young's modulus for bone, in MPa
 stiffness, _ = PeriodicCell(image).stiffness()   # the apparent 6 x 6 matrix of the cube
@@ -51,7 +51,7 @@ values, vectors = fabric(image > 0)         # which way the trabeculae run
 Letting it remodel:
 
 ```python
-from asthi import Bone, Mechanostat
+from osteogrid import Bone, Mechanostat
 
 bone = Bone(density, loads=[([0, 0, -1.5, 0, 0, 0], 1.0), ([-0.45, 0, 0, 0, 0, 0], 1.0)],
             rule=Mechanostat(setpoint=2.5e-3, lazy=0.1, reach=1.5))

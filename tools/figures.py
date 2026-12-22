@@ -9,7 +9,7 @@ import numpy as np
 
 root = Path(__file__).parent.parent
 sys.path.insert(0, str(root))
-from asthi import angle_between  # noqa: E402
+from osteogrid import angle_between  # noqa: E402
 
 BLUE, ORANGE, GREY = "#257de0", "#b8501a", "#6b6b6b"
 d = np.load(root / "docs/turn_the_load.npz")

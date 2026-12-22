@@ -9,9 +9,9 @@ import pytest
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-from asthi import Bone, Mechanostat, PeriodicCell, angle_between, compress, fabric, largest_component, rotate_stress
-from asthi.fem import NODES, element_matrices, isotropic
-from asthi.remodel import sharpen
+from osteogrid import Bone, Mechanostat, PeriodicCell, angle_between, compress, fabric, largest_component, rotate_stress
+from osteogrid.fem import NODES, element_matrices, isotropic
+from osteogrid.remodel import sharpen
 
 RNG = np.random.default_rng(0)
 

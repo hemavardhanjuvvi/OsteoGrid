@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""Asthi: voxel finite elements and load-driven remodelling of trabecular bone."""
+"""OsteoGrid: voxel finite elements and load-driven remodelling of trabecular bone."""
 
 from .compression import Compression, compress
 from .fem import PeriodicCell
