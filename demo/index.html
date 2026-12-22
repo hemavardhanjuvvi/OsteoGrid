@@ -1,0 +1,113 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asthi: bone rebuilding itself around a load</title>
+<meta name="description" content="A block of simulated bone in 3D. The load turns by 45 degrees and the bone follows.">
+<style>
+  :root { --bg:#eef0ee; --ink:#1b211f; --soft:#5a6662; --line:#cfd6d2; --panel:#fff; --load:#c03a16; --a:#2f6f9f; --b:#c03a16; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#101413; --ink:#e9eeec; --soft:#9aa8a3; --line:#2b3431; --panel:#19201e; --load:#ff7f57; --a:#79b8e6; --b:#ff7f57; } }
+  * { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif }
+  main { max-width:1060px; margin:0 auto; padding:26px 16px 48px } h1 { font-size:1.7rem; line-height:1.2; margin:0 0 6px; text-wrap:balance } p { margin:0 0 12px; max-width:68ch } .soft { color:var(--soft); font-size:.92rem }
+  .grid { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:30px; margin-top:16px; align-items:start } @media (max-width:760px) { .grid { grid-template-columns:minmax(0,1fr); gap:16px } }
+  #view { position:relative } #bone, #over { display:block; width:100%; aspect-ratio:1; touch-action:pan-y; cursor:grab } #over { position:absolute; inset:0; pointer-events:none }
+  #state { font-size:1.2rem; font-weight:600; min-height:3.6em; line-height:1.35 } canvas.chart { display:block; width:100% } h2 { font-size:.98rem; margin:14px 0 2px }
+  button { font:inherit; font-size:.93rem; padding:8px 14px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); cursor:pointer } :focus-visible { outline:2px solid var(--a); outline-offset:2px }
+  .bar { display:flex; gap:12px; align-items:center; margin:10px 0 4px } input[type=range] { width:100%; accent-color:var(--a) } a { color:var(--a) }
+</style>
+</head>
+<body>
+<main>
+  <h1>Bone rebuilding itself around a load</h1>
+  <p>Bone is taken away where it is idle and added where it is strained. That one rule is applied here to a random sponge, pressed mainly from top and bottom. A quarter of the way through, the load turns by 45°. Drag to look around.</p>
+  <div class="grid">
+    <div>
+      <div id="view"><canvas id="bone" tabindex="0" role="img" aria-label="Block of simulated bone in three dimensions. Arrow keys turn it."></canvas><canvas id="over"></canvas></div>
+      <div class="bar"><button id="play">Pause</button><input id="t" type="range" min="0" value="0" step="0.02" aria-label="Remodelling step"></div>
+      <p class="soft" id="load">Loading the recording…</p>
+    </div>
+    <div>
+      <p id="state" aria-live="off"></p>
+      <h2>Bone left, %</h2><canvas class="chart" id="c1" role="img" aria-label="Bone fraction against step"></canvas>
+      <h2>Stiffness along each load, MPa</h2><canvas class="chart" id="c2" role="img" aria-label="Stiffness along the first and second load against step"></canvas>
+      <h2>Direction of the bone, degrees from vertical</h2><canvas class="chart" id="c3" role="img" aria-label="Grain angle against step"></canvas>
+    </div>
+  </div>
+  <p class="soft" style="margin-top:20px">A recording of one 48 × 48 × 48 run of the Asthi solver. It is a model, not a measurement: the speed of the rule is not calibrated, and a step is not a number of days. The evenly spaced small holes in the plates come from the voxel grid and the sensing distance, not from biology. The arrows show the main load; weaker loads act across it. Code, tests, two more runs and the limits: <a href="https://github.com/hemu171/Asthi">github.com/hemu171/Asthi</a></p>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id), css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const VS = `#version 300 es
+in vec2 p; out vec2 q; void main(){ q=p; gl_Position=vec4(p,0,1); }`;
+// Marches a ray through the grey-level volume and shades the surface where half the voxel is bone.
+const FS = `#version 300 es
+precision highp float; precision highp sampler3D; in vec2 q; out vec4 o; uniform sampler3D A,B; uniform float f,n; uniform mat3 m; uniform vec3 bone;
+float d(vec3 p){ return mix(texture(A,p).r,texture(B,p).r,f); }
+vec3 grad(vec3 p){ float h=.8/n; return vec3(d(p+vec3(h,0,0))-d(p-vec3(h,0,0)),d(p+vec3(0,h,0))-d(p-vec3(0,h,0)),d(p+vec3(0,0,h))-d(p-vec3(0,0,h))); }
+void main(){
+  vec3 ro=m*vec3(q*.93,2.), rd=m*vec3(0,0,-1.), iv=1./rd, a=(-.5-ro)*iv, b=(.5-ro)*iv, lo=min(a,b), hi=max(a,b);
+  float t0=max(max(lo.x,lo.y),lo.z), t1=min(min(hi.x,hi.y),hi.z); if(t1<=t0){ o=vec4(0); return; }
+  float s=.45/n, t=t0+1e-4; bool cut=d(ro+rd*t+.5)>.5; float hit=-1.;
+  if(cut) hit=t; else for(int i=0;i<420;i++){ t+=s; if(t>t1) break; if(d(ro+rd*t+.5)>.5){ float x=t-s,y=t; for(int j=0;j<5;j++){ float c=.5*(x+y); if(d(ro+rd*c+.5)>.5) y=c; else x=c; } hit=y; break; } }
+  if(hit<0.){ o=vec4(0); return; }
+  vec3 p=ro+rd*hit+.5, N; if(cut){ vec3 z=abs(p-.5); N=z.x>z.y&&z.x>z.z?vec3(sign(p.x-.5),0,0):z.y>z.z?vec3(0,sign(p.y-.5),0):vec3(0,0,sign(p.z-.5)); } else N=normalize(-grad(p)+1e-6);
+  vec3 L=normalize(m*vec3(-.5,.75,.9)); float k=max(dot(N,L),0.), open=0.; for(int i=1;i<=5;i++) open+=1.-smoothstep(.2,.7,d(p+N*float(i)*1.6/n)); open/=5.;
+  float far=1.-.45*smoothstep(1.3,2.7,hit); vec3 c=bone*(.30+.75*k)*(.45+.55*open)*far; if(cut) c=mix(c,bone*vec3(1.03,.86,.74)*far,.55);
+  o=vec4(c,1);
+}`;
+let info, vol, gl, U, tex = [], shown = [-1, -1], yaw = -0.5, pitch = 0.28, now = 0, playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, last = 0, touched = false, dirty = true;
+
+function setup() {
+  gl = $("bone").getContext("webgl2", { alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true }); if (!gl) throw new Error("This page needs WebGL 2, which this browser does not offer.");
+  const pr = gl.createProgram(); for (const [k, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) { const h = gl.createShader(k); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(h)); gl.attachShader(pr, h); }
+  gl.linkProgram(pr); gl.useProgram(pr); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); const l = gl.getAttribLocation(pr, "p"); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0);
+  U = Object.fromEntries(["A", "B", "f", "n", "m", "bone"].map((k) => [k, gl.getUniformLocation(pr, k)])); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  for (let i = 0; i < 2; i++) { tex[i] = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_3D, tex[i]); for (const [k, v] of [["MIN_FILTER", "LINEAR"], ["MAG_FILTER", "LINEAR"], ["WRAP_S", "REPEAT"], ["WRAP_T", "REPEAT"], ["WRAP_R", "REPEAT"]]) gl.texParameteri(gl.TEXTURE_3D, gl["TEXTURE_" + k], gl[v]); }
+}
+// Array order is x, y, z with z up. Textures want the fastest axis first, so s = z, t = y, r = x.
+function upload(slot, frame) { if (shown[slot] === frame) return; shown[slot] = frame; const n = info.n, k = n ** 3; gl.activeTexture(gl.TEXTURE0 + slot); gl.bindTexture(gl.TEXTURE_3D, tex[slot]); gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, n, n, n, 0, gl.RED, gl.UNSIGNED_BYTE, vol.subarray(frame * k, (frame + 1) * k)); }
+// Camera axes (right, up, towards the viewer) in texture order (z, y, x).
+function axes() { const c = Math.cos(yaw), s = Math.sin(yaw), e = Math.cos(pitch), h = Math.sin(pitch); const right = [c, s, 0], back = [s * e, -c * e, h], up = [-s * h, c * h, e]; return { right, up, back }; }
+function render() {
+  const c = $("bone"), px = Math.min(640, Math.round(c.clientWidth * Math.min(2, devicePixelRatio || 1))); if (c.width !== px) { c.width = c.height = px; }
+  const F = info.frames.length, x = Math.min(now, F - 1.0001), i = Math.floor(x), v = axes(), z = (a) => [a[2], a[1], a[0]]; upload(0, i); upload(1, i + 1); gl.viewport(0, 0, px, px); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.uniform1i(U.A, 0); gl.uniform1i(U.B, 1); gl.uniform1f(U.f, x - i); gl.uniform1f(U.n, info.n); gl.uniformMatrix3fv(U.m, false, [...z(v.right), ...z(v.up), ...z(v.back)]); gl.uniform3f(U.bone, 0.96, 0.92, 0.83); gl.drawArrays(gl.TRIANGLES, 0, 3); overlay(v, x);
+}
+const stepAt = (x) => { const i = Math.floor(x), a = info.frames[i], b = info.frames[Math.min(i + 1, info.frames.length - 1)]; return Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + (x - i) * (b[k] - a[k])])); };
+function fit(c, h) { const z = Math.min(2, devicePixelRatio || 1), w = c.clientWidth; h = h || w; c.width = w * z; c.height = h * z; if (c.className) c.style.height = h + "px"; const g = c.getContext("2d"); g.setTransform(z, 0, 0, z, 0, 0); return [g, w, h]; }
+function overlay(v, x) { // edges of the block and the main load
+  const [g, W] = fit($("over")), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], P = (p) => [W / 2 * (1 + dot(p, v.right) / 0.93), W / 2 * (1 - dot(p, v.up) / 0.93)];
+  g.strokeStyle = css("--soft"); g.lineWidth = 1; for (let i = 0; i < 8; i++) for (let k = 0; k < 3; k++) if (!(i >> k & 1)) { const a = [0, 1, 2].map((j) => (i >> j & 1) - 0.5), b = a.slice(); b[k] = 0.5; const hidden = [0, 1, 2].filter((j) => j !== k).every((j) => a[j] * v.back[j] < 0); g.globalAlpha = hidden ? 0.18 : 0.6; g.beginPath(); g.moveTo(...P(a)); g.lineTo(...P(b)); g.stroke(); }
+  g.globalAlpha = 1; const turned = stepAt(x).step >= info.turned_at - 0.5, r = (turned ? info.tilt : 0) * Math.PI / 180, d = [Math.sin(r), 0, Math.cos(r)], reach = 0.5 / Math.max(...d.map(Math.abs)); g.fillStyle = g.strokeStyle = css("--load"); g.lineWidth = 4; g.lineCap = "round";
+  for (const s of [-1, 1]) { const at = (k) => P(d.map((q) => q * s * k)), tip = at(reach + 0.03), tail = at(reach + (turned ? 0.17 : 0.2)), l = Math.hypot(tip[0] - tail[0], tip[1] - tail[1]) || 1, ux = (tip[0] - tail[0]) / l, uy = (tip[1] - tail[1]) / l; g.beginPath(); g.moveTo(...tail); g.lineTo(tip[0] - 9 * ux, tip[1] - 9 * uy); g.stroke(); g.beginPath(); g.moveTo(...tip); g.lineTo(tip[0] - 15 * ux - 8 * uy, tip[1] - 15 * uy + 8 * ux); g.lineTo(tip[0] - 15 * ux + 8 * uy, tip[1] - 15 * uy - 8 * ux); g.fill(); }
+}
+function chart(id, series, top, ticks) {
+  const [g, W, H] = fit($(id), 118), L = 44, B = 20, T = 8, R = 8, end = info.frames.at(-1).step, X = (s) => L + (W - L - R) * s / end, Y = (v) => T + (H - T - B) * (1 - v / top); g.clearRect(0, 0, W, H); g.font = "13px system-ui, sans-serif"; g.textBaseline = "middle";
+  for (const v of ticks) { g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(W - R, Y(v)); g.stroke(); g.fillStyle = css("--soft"); g.textAlign = "right"; g.fillText(v, L - 6, Y(v)); }
+  g.textAlign = "center"; for (const s of [0, 50, 100, 150, 200]) g.fillText(s, Math.min(X(s), W - 12), H - 8); g.strokeStyle = css("--soft"); g.setLineDash([2, 3]); g.beginPath(); g.moveTo(X(info.turned_at), T); g.lineTo(X(info.turned_at), H - B); g.stroke(); g.setLineDash([]);
+  for (const [k, col, dash, name, ny] of series) { g.strokeStyle = css(col); g.lineWidth = 2; g.setLineDash(dash); g.beginPath(); for (const f of info.frames) g.lineTo(X(f.step), Y(f[k] * (k === "bone" ? 100 : 1))); g.stroke(); g.setLineDash([]); if (name) { g.fillStyle = css(col); g.textAlign = "right"; g.fillText(name, W - R, Y(ny)); } const n = stepAt(Math.min(now, info.frames.length - 1.0001)); g.fillStyle = css(col); g.beginPath(); g.arc(X(n.step), Y(n[k] * (k === "bone" ? 100 : 1)), 4, 0, 7); g.fill(); }
+}
+function draw() {
+  render(); const s = stepAt(Math.min(now, info.frames.length - 1.0001)), a = info.turned_at;
+  $("state").textContent = s.step < 2 ? "Step 0. A random sponge with no direction of its own." : s.step < a ? `Step ${Math.round(s.step)}. Idle bone goes. What stays lines up with the load.` : `Step ${Math.round(s.step)}. The load has turned 45°. The bone has turned ${Math.round(s.angle)}°.`;
+  chart("c1", [["bone", "--a", [], "", 0]], 40, [0, 20, 40]); chart("c2", [["first", "--a", [], "first load", 420], ["second", "--b", [6, 3], "second load", 160]], 1800, [0, 900, 1800]); chart("c3", [["angle", "--a", [], "", 0]], 60, [0, 45]); $("t").value = now;
+}
+function tick(ms) { const dt = Math.min(0.05, (ms - last) / 1000); last = ms; if (playing) { now += dt * 3.2; if (now > info.frames.length + 4) now = 0; if (!touched) yaw += dt * 0.16; dirty = true; } if (dirty) { dirty = false; draw(); } requestAnimationFrame(tick); }
+(async () => {
+  try {
+    setup(); info = await (await fetch("bone.json")).json(); const z = await fetch("bone.bin.gz"); if (!z.ok) throw new Error("The recording did not load.");
+    const p = new Uint8Array(await new Response(z.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()); vol = new Uint8Array(p.length * 2); for (let i = 0; i < p.length; i++) { vol[2 * i] = (p[i] & 15) * 17; vol[2 * i + 1] = (p[i] >> 4) * 17; }
+    $("t").max = info.frames.length - 1; $("load").textContent = "Tan faces are where the edge of the block cuts through bone. The block repeats on all sides, so bone that seems to float is joined to the next copy."; $("play").textContent = playing ? "Pause" : "Play"; requestAnimationFrame(tick);
+  } catch (e) { $("load").textContent = e.message; }
+})();
+$("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; }; $("t").oninput = (e) => { now = +e.target.value; dirty = true; };
+const turn = (x, y) => { touched = true; yaw += x; pitch = Math.max(-1.4, Math.min(1.4, pitch + y)); dirty = true; };
+$("bone").onpointerdown = (e) => { let x = e.clientX, y = e.clientY; const c = $("bone"); c.setPointerCapture(e.pointerId); c.onpointermove = (m) => { turn((x - m.clientX) * 0.009, (m.clientY - y) * 0.009); x = m.clientX; y = m.clientY; }; c.onpointerup = c.onpointercancel = () => { c.onpointermove = null; }; };
+$("bone").onkeydown = (e) => { const k = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, 0.12], ArrowDown: [0, -0.12] }[e.key]; if (k) { e.preventDefault(); turn(...k); } };
+addEventListener("resize", () => { dirty = true; }); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { dirty = true; });
+</script>
+</body>
+</html>

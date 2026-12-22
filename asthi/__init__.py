@@ -6,6 +6,6 @@ from .fem import PeriodicCell
 from .morphology import angle_between, fabric, largest_component, thickness
 from .remodel import Bone, Mechanostat, rotate_stress
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = ["Bone", "Compression", "Mechanostat", "PeriodicCell", "angle_between", "compress", "fabric",
            "largest_component", "rotate_stress", "thickness"]  # fmt: skip

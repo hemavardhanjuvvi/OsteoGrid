@@ -6,7 +6,11 @@
 
 A micro-CT scan of trabecular bone can hold a hundred million voxels, and assembling its stiffness matrix would take far more memory than the image. Asthi never assembles it. Every voxel is the same little brick, so one 24 × 24 matrix describes them all, and multigrid does the rest. A 128³ image, two million voxels, is solved in under 1 GB on two cores.
 
-Fast solves make a second thing possible: solve, let the bone change a little, solve again. Bone goes where it is idle and grows where it is strained. That rule is called the mechanostat, and this is what it does to a random sponge.
+Fast solves make a second thing possible: solve, let the bone change a little, solve again. Bone goes where it is idle and grows where it is strained. That rule is called the mechanostat, and this is what it does to a random sponge. The load turns by 45° a quarter of the way through.
+
+![A block of simulated bone in 3D, thinning out, lining up with a vertical load and then turning with it](docs/bone.gif)
+
+**Turn it yourself: [hemu171.github.io/Asthi](https://hemu171.github.io/Asthi/).** The same run in 3D, in your browser.
 
 ![A random sponge; the same block with vertical struts; the block after the load turned 45 degrees, with struts along the new load](docs/slices.png)
 
@@ -17,7 +21,7 @@ Fast solves make a second thing possible: solve, let the bone change a little, s
 Three different random sponges, 48³ voxels, each at 35 % bone. The main load wanders by 15° either way, as steps do, with weaker loads across it.
 
 - **Half the bone goes and the block gets no weaker along the load.** After 50 steps 19 % bone is left. Stiffness along the load is 1300 to 1340 MPa, up from 1110 to 1280. Across it, stiffness falls by about half.
-- **The struts line up with the load to within 2°** in all three, from wherever they started.
+- **The bone lines up with the load to within 2°** in all three, from wherever they started.
 - **When the load turns 45°, the grain follows.** It covers half the angle in 8 to 12 steps, then slows down. After 150 steps it has turned 37° to 43°. The block is now stiffer along the new load (1350 to 1430 MPa) than along the old one (900 to 1000 MPa).
 
 **Correction.** An earlier version of this page said the struts brace themselves and do not turn. That was wrong. It rested on one run with a 40° turn, and the block repeats in all directions, so straight struts can only join up across its edges at certain angles. 40° is not one of them. The box was holding the struts, not the biology. The model now uses 45° and three starts, and each step keeps the bone surface sharp instead of letting it smear.
@@ -94,7 +98,7 @@ The right-hand column is the hard case, because a strut two voxels thick disappe
 ## Limits
 
 - **The mechanostat is not calibrated.** The setpoint, the lazy zone and the sensing distance are mine, not fitted to anything. They set how fast and how far the structure moves. A step is not a number of days.
-- **The block is small.** At 48³ it holds only a few struts, some just one or two voxels thick, and those look dotted in the picture above. Because it repeats, it still favours struts that can join up across its edges. Do not read the last few degrees of the grain angle as biology.
+- **The block is small.** At 48³ it holds only a few plates and struts, some just one or two voxels thick, and those look dotted in the slices. The evenly spaced small holes in the plates, plain to see in 3D, come from the voxel grid and the sensing distance of 1.5 voxels, not from biology. Because it repeats, it still favours struts that can join up across its edges. Do not read the last few degrees of the grain angle as biology.
 - Tissue is linear elastic and isotropic, one modulus for all of it. Real bone is anisotropic at tissue level and damages.
 - Grey voxels are treated as a weaker solid in proportion to density. Below 0.05 they are holes, so a dissolving strut vanishes rather than thinning to a film.
 - Loads are static stresses with cycle weights. Nothing here knows about fatigue, remodelling rate per bone surface, or the cells.
