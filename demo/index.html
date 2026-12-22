@@ -40,44 +40,57 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id), css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const VS = `#version 300 es
-in vec2 p; out vec2 q; void main(){ q=p; gl_Position=vec4(p,0,1); }`;
-// Marches a ray through the grey-level volume and shades the surface where half the voxel is bone.
-const FS = `#version 300 es
-precision highp float; precision highp sampler3D; in vec2 q; out vec4 o; uniform sampler3D A,B; uniform float f,n; uniform mat3 m; uniform vec3 bone;
-// textureLod, not texture: Direct3D unrolls any loop that needs screen-space derivatives.
-float d(vec3 p){ return mix(textureLod(A,p,0.).r,textureLod(B,p,0.).r,f); }
-vec3 grad(vec3 p){ float h=.8/n; return vec3(d(p+vec3(h,0,0))-d(p-vec3(h,0,0)),d(p+vec3(0,h,0))-d(p-vec3(0,h,0)),d(p+vec3(0,0,h))-d(p-vec3(0,0,h))); }
-void main(){
-  vec3 ro=m*vec3(q*.93,2.), rd=m*vec3(0,0,-1.), iv=1./rd, a=(-.5-ro)*iv, b=(.5-ro)*iv, lo=min(a,b), hi=max(a,b);
-  float t0=max(max(lo.x,lo.y),lo.z), t1=min(min(hi.x,hi.y),hi.z); if(t1<=t0){ o=vec4(0); return; }
-  float s=.6/n, t=t0+1e-4; bool cut=d(ro+rd*t+.5)>.5; float hit=-1.;
-  if(cut) hit=t; else for(int i=0;i<200;i++){ t+=s; if(t>t1) break; if(d(ro+rd*t+.5)>.5){ float x=t-s,y=t; for(int j=0;j<5;j++){ float c=.5*(x+y); if(d(ro+rd*c+.5)>.5) y=c; else x=c; } hit=y; break; } }
-  if(hit<0.){ o=vec4(0); return; }
-  vec3 p=ro+rd*hit+.5, N; if(cut){ vec3 z=abs(p-.5); N=z.x>z.y&&z.x>z.z?vec3(sign(p.x-.5),0,0):z.y>z.z?vec3(0,sign(p.y-.5),0):vec3(0,0,sign(p.z-.5)); } else N=normalize(-grad(p)+1e-6);
-  vec3 L=normalize(m*vec3(-.5,.75,.9)); float k=max(dot(N,L),0.), open=0.; for(int i=1;i<=5;i++) open+=1.-smoothstep(.2,.7,d(p+N*float(i)*1.6/n)); open/=5.;
-  float far=1.-.45*smoothstep(1.3,2.7,hit); vec3 c=bone*(.30+.75*k)*(.45+.55*open)*far; if(cut) c=mix(c,bone*vec3(1.03,.86,.74)*far,.55);
-  o=vec4(c,1);
-}`;
-let info, vol, gl, U, tex = [], shown = [-1, -1], yaw = -0.5, pitch = 0.28, now = 0, playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, last = 0, touched = false, dirty = true, detail = 640, slow = 0;
+// Turns the grey-level block into a triangle mesh (naive surface nets) where a voxel is half bone.
+// The block is wrapped in empty voxels, so its cut faces are closed and can be coloured.
+function mesher(n) {
+  const m = n + 2, P = (i, j, k) => (i * m + j) * m + k, g = new Float32Array(m ** 3), soft = new Float32Array(m ** 3), tmp = new Float32Array(m ** 3), cell = new Int32Array(m ** 3);
+  let pos = new Float32Array(3 * 60000), nor = new Float32Array(3 * 60000), light = new Float32Array(60000), idx = new Uint32Array(6 * 90000);
+  const blur = (from, to, step) => { const r = 3; for (let v = 0; v < to.length; v++) { let t = 0; for (let q = -r; q <= r; q++) { const w = v + q * step; t += w >= 0 && w < from.length ? from[w] : 0; } to[v] = t / (2 * r + 1); } };
+  return (at) => { // at(i, j, k) gives bone from 0 to 1
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) g[P(i + 1, j + 1, k + 1)] = at((i * n + j) * n + k);
+    blur(g, soft, 1); blur(soft, tmp, m); blur(tmp, soft, m * m);
+    let nv = 0, ni = 0; const c = new Float32Array(8), E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+    for (let i = 0; i < m - 1; i++) for (let j = 0; j < m - 1; j++) for (let k = 0; k < m - 1; k++) {
+      const o = P(i, j, k); let mask = 0; for (let q = 0; q < 8; q++) { c[q] = g[o + (q >> 2) * m * m + ((q >> 1) & 1) * m + (q & 1)]; if (c[q] > 0.5) mask |= 1 << q; }
+      if (mask === 0 || mask === 255) continue;
+      let x = 0, y = 0, z = 0, e = 0; for (const [u, v] of E) if ((mask >> u & 1) !== (mask >> v & 1)) { const f = (0.5 - c[u]) / (c[v] - c[u]); x += (u >> 2) + f * ((v >> 2) - (u >> 2)); y += (u >> 1 & 1) + f * ((v >> 1 & 1) - (u >> 1 & 1)); z += (u & 1) + f * ((v & 1) - (u & 1)); e++; }
+      if (3 * nv + 3 > pos.length) { for (const [name, a] of [["p", pos], ["n", nor], ["l", light]]) { const big = new Float32Array(a.length * 2); big.set(a); if (name === "p") pos = big; else if (name === "n") nor = big; else light = big; } }
+      const X = Math.min(0.5, Math.max(-0.5, (i + x / e - 0.5) / n - 0.5)), Y = Math.min(0.5, Math.max(-0.5, (j + y / e - 0.5) / n - 0.5)), Z = Math.min(0.5, Math.max(-0.5, (k + z / e - 0.5) / n - 0.5));
+      let gx = c[0] + c[1] + c[2] + c[3] - c[4] - c[5] - c[6] - c[7], gy = c[0] + c[1] + c[4] + c[5] - c[2] - c[3] - c[6] - c[7], gz = c[0] + c[2] + c[4] + c[6] - c[1] - c[3] - c[5] - c[7]; const l = Math.hypot(gx, gy, gz) || 1; gx /= l; gy /= l; gz /= l;
+      const w = (v) => Math.min(m - 1, Math.max(0, Math.round(v))), open = 1 - Math.min(1, Math.max(0, (soft[P(w(i + 0.5 + 2 * gx), w(j + 0.5 + 2 * gy), w(k + 0.5 + 2 * gz))] - 0.08) / 0.55));
+      pos.set([X, Y, Z], 3 * nv); nor.set([gx, gy, gz], 3 * nv); light[nv] = open; cell[o] = nv++;
+      // One quad for each grid edge that ends in this cell's first corner and crosses the surface.
+      const quad = (a, b2, d, flip) => { if (ni + 6 > idx.length) { const big = new Uint32Array(idx.length * 2); big.set(idx); idx = big; } const v = cell[o]; idx.set(flip ? [v, a, d, v, d, b2] : [v, d, a, v, b2, d], ni); ni += 6; }, s0 = mask & 1;
+      if (j && k && s0 !== (mask >> 4 & 1)) quad(cell[o - m], cell[o - 1], cell[o - m - 1], s0); if (i && k && s0 !== (mask >> 2 & 1)) quad(cell[o - 1], cell[o - m * m], cell[o - m * m - 1], s0); if (i && j && s0 !== (mask >> 1 & 1)) quad(cell[o - m * m], cell[o - m], cell[o - m * m - m], s0);
+    }
+    return { pos: pos.subarray(0, 3 * nv), nor: nor.subarray(0, 3 * nv), light: light.subarray(0, nv), idx: idx.subarray(0, ni) };
+  };
+}
+const VS = `attribute vec3 p, q; attribute float l; uniform mat3 m; varying vec3 N, P; varying float L, D;
+void main(){ vec3 v = m * p; N = q; P = p; L = l; D = v.z; gl_Position = vec4(v.xy / .93, -v.z / 1.8, 1.); }`;
+const FS = `precision mediump float; varying vec3 N, P; varying float L, D; uniform vec3 lamp;
+void main(){ vec3 a = abs(P); float cut = step(.4985, max(a.x, max(a.y, a.z))); vec3 n = normalize(N); float k = max(dot(n, lamp), 0.);
+  vec3 bone = vec3(.96, .92, .83); vec3 c = bone * (.34 + .74 * k) * (.42 + .58 * L) * (.80 + .26 * D); gl_FragColor = vec4(mix(c, bone * vec3(.80, .66, .55), .8 * cut), 1.); }`;
+let info, vol, gl, U, buf, mesh, count = 0, shown = -1, yaw = -0.5, pitch = 0.28, now = 0, playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, last = 0, touched = false, dirty = true, filmed = false;
 
 function setup() {
   $("bone").addEventListener("webglcontextlost", (e) => { e.preventDefault(); film("The graphics driver stopped, so this is a film of the same run."); });
-  gl = $("bone").getContext("webgl2", { alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true }); if (!gl) throw new Error("This page needs WebGL 2, which this browser does not offer.");
+  gl = $("bone").getContext("webgl", { alpha: true, antialias: true }); if (!gl || !gl.getExtension("OES_element_index_uint")) throw new Error("WebGL is not available");
   const pr = gl.createProgram(); for (const [k, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) { const h = gl.createShader(k); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(h)); gl.attachShader(pr, h); }
-  gl.linkProgram(pr); gl.useProgram(pr); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); const l = gl.getAttribLocation(pr, "p"); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0);
-  U = Object.fromEntries(["A", "B", "f", "n", "m", "bone"].map((k) => [k, gl.getUniformLocation(pr, k)])); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  for (let i = 0; i < 2; i++) { tex[i] = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_3D, tex[i]); for (const [k, v] of [["MIN_FILTER", "LINEAR"], ["MAG_FILTER", "LINEAR"], ["WRAP_S", "REPEAT"], ["WRAP_T", "REPEAT"], ["WRAP_R", "REPEAT"]]) gl.texParameteri(gl.TEXTURE_3D, gl["TEXTURE_" + k], gl[v]); }
+  gl.linkProgram(pr); gl.useProgram(pr); U = { m: gl.getUniformLocation(pr, "m"), lamp: gl.getUniformLocation(pr, "lamp") }; buf = {};
+  for (const [k, name, size] of [["pos", "p", 3], ["nor", "q", 3], ["light", "l", 1]]) { buf[k] = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf[k]); const at = gl.getAttribLocation(pr, name); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, gl.FLOAT, false, 0, 0); }
+  buf.idx = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buf.idx); gl.enable(gl.DEPTH_TEST);
 }
-// Array order is x, y, z with z up. Textures want the fastest axis first, so s = z, t = y, r = x.
-function film(why) { playing = false; info = null; $("view").innerHTML = '<img src="bone.gif" alt="Film of the block turning and adapting" style="width:100%;border-radius:6px">'; $("load").textContent = why; document.querySelector(".bar").hidden = true; document.querySelector(".bar").style.display = "none"; }
-function upload(slot, frame) { if (shown[slot] === frame) return; shown[slot] = frame; const n = info.n, k = n ** 3; gl.activeTexture(gl.TEXTURE0 + slot); gl.bindTexture(gl.TEXTURE_3D, tex[slot]); gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, n, n, n, 0, gl.RED, gl.UNSIGNED_BYTE, vol.subarray(frame * k, (frame + 1) * k)); }
-// Camera axes (right, up, towards the viewer) in texture order (z, y, x).
+function film(why) { filmed = true; now = info ? info.frames.length - 1 : 0; $("view").innerHTML = '<img src="bone.gif" alt="Film of the block turning and adapting" style="width:100%;border-radius:6px">'; $("load").textContent = why; document.querySelector(".bar").style.display = "none"; dirty = true; }
+// Camera axes: right, up, and towards the viewer.
 function axes() { const c = Math.cos(yaw), s = Math.sin(yaw), e = Math.cos(pitch), h = Math.sin(pitch); const right = [c, s, 0], back = [s * e, -c * e, h], up = [-s * h, c * h, e]; return { right, up, back }; }
 function render() {
-  const c = $("bone"), px = Math.min(detail, Math.round(c.clientWidth * Math.min(2, devicePixelRatio || 1))); if (c.width !== px) { c.width = c.height = px; }
-  const F = info.frames.length, x = Math.min(now, F - 1.0001), i = Math.floor(x), v = axes(), z = (a) => [a[2], a[1], a[0]]; upload(0, i); upload(1, i + 1); gl.viewport(0, 0, px, px); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.uniform1i(U.A, 0); gl.uniform1i(U.B, 1); gl.uniform1f(U.f, x - i); gl.uniform1f(U.n, info.n); gl.uniformMatrix3fv(U.m, false, [...z(v.right), ...z(v.up), ...z(v.back)]); gl.uniform3f(U.bone, 0.96, 0.92, 0.83); gl.drawArrays(gl.TRIANGLES, 0, 3); overlay(v, x);
+  const c = $("bone"), px = Math.round(c.clientWidth * Math.min(2, devicePixelRatio || 1)); if (c.width !== px) { c.width = c.height = px; }
+  const x = Math.min(now, info.frames.length - 1), v = axes(), step = Math.round(x * 5) / 5;
+  if (step !== shown) { shown = step; const n3 = info.n ** 3, i = Math.min(Math.floor(step), info.frames.length - 1), f = step - i, a = i * n3, b = Math.min(i + 1, info.frames.length - 1) * n3, w0 = (1 - f) / 255, w1 = f / 255; const g = mesh((k) => vol[a + k] * w0 + vol[b + k] * w1);
+    for (const k of ["pos", "nor", "light"]) { gl.bindBuffer(gl.ARRAY_BUFFER, buf[k]); gl.bufferData(gl.ARRAY_BUFFER, g[k], gl.DYNAMIC_DRAW); } gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.idx, gl.DYNAMIC_DRAW); count = g.idx.length; }
+  gl.viewport(0, 0, px, px); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); const rows = [v.right, v.up, v.back]; gl.uniformMatrix3fv(U.m, false, [0, 1, 2].flatMap((j) => rows.map((r) => r[j])));
+  const l = [-0.39, 0.59, 0.71]; gl.uniform3fv(U.lamp, [0, 1, 2].map((j) => l[0] * v.right[j] + l[1] * v.up[j] + l[2] * v.back[j])); gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0); overlay(v, x);
 }
 const stepAt = (x) => { const i = Math.floor(x), a = info.frames[i], b = info.frames[Math.min(i + 1, info.frames.length - 1)]; return Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + (x - i) * (b[k] - a[k])])); };
 function fit(c, h) { const z = Math.min(2, devicePixelRatio || 1), w = c.clientWidth; h = h || w; c.width = w * z; c.height = h * z; if (c.className) c.style.height = h + "px"; const g = c.getContext("2d"); g.setTransform(z, 0, 0, z, 0, 0); return [g, w, h]; }
@@ -94,19 +107,19 @@ function chart(id, series, top, ticks) {
   for (const [k, col, dash, name, ny] of series) { g.strokeStyle = css(col); g.lineWidth = 2; g.setLineDash(dash); g.beginPath(); for (const f of info.frames) g.lineTo(X(f.step), Y(f[k] * (k === "bone" ? 100 : 1))); g.stroke(); g.setLineDash([]); if (name) { g.fillStyle = css(col); g.textAlign = "right"; g.fillText(name, W - R, Y(ny)); } const n = stepAt(Math.min(now, info.frames.length - 1.0001)); g.fillStyle = css(col); g.beginPath(); g.arc(X(n.step), Y(n[k] * (k === "bone" ? 100 : 1)), 4, 0, 7); g.fill(); }
 }
 function draw() {
-  render(); const s = stepAt(Math.min(now, info.frames.length - 1.0001)), a = info.turned_at;
+  if (!filmed) render(); const s = stepAt(Math.min(now, info.frames.length - 1.0001)), a = info.turned_at;
   $("state").textContent = s.step < 2 ? "Step 0. A random sponge with no direction of its own." : s.step < a ? `Step ${Math.round(s.step)}. Idle bone goes. What stays lines up with the load.` : `Step ${Math.round(s.step)}. The load has turned 45°. The bone has turned ${Math.round(s.angle)}°.`;
   chart("c1", [["bone", "--a", [], "", 0]], 40, [0, 20, 40]); chart("c2", [["first", "--a", [], "first load", 420], ["second", "--b", [6, 3], "second load", 160]], 1800, [0, 900, 1800]); chart("c3", [["angle", "--a", [], "", 0]], 60, [0, 45]); $("t").value = now;
 }
-function tick(ms) { const gap = ms - last, dt = Math.min(0.05, gap / 1000); last = ms; if (playing && !document.hidden) { slow = gap > 60 && gap < 3000 ? slow + 1 : 0; if (slow > 8 && detail > 240) { detail = Math.round(detail * 0.7); slow = 0; } } if (playing) { now += dt * 3.2; if (now > info.frames.length + 4) now = 0; if (!touched) yaw += dt * 0.16; dirty = true; } if (!info) return; if (dirty) { dirty = false; draw(); } requestAnimationFrame(tick); }
+function tick(ms) { const dt = Math.min(0.05, (ms - last) / 1000); last = ms; if (playing && !filmed) { now += dt * 3.2; if (now > info.frames.length + 4) now = 0; if (!touched) yaw += dt * 0.16; dirty = true; } if (dirty) { dirty = false; draw(); } requestAnimationFrame(tick); }
 (async () => {
   try {
-    setup(); info = await (await fetch("bone.json")).json(); const z = await fetch("bone.bin.gz"); if (!z.ok) throw new Error("The recording did not load.");
+    info = await (await fetch("bone.json")).json(); const z = await fetch("bone.bin.gz"); if (!z.ok) throw new Error("The recording did not load.");
     const p = new Uint8Array(await new Response(z.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()); vol = new Uint8Array(p.length * 2); for (let i = 0; i < p.length; i++) { vol[2 * i] = (p[i] & 15) * 17; vol[2 * i + 1] = (p[i] >> 4) * 17; }
-    $("t").max = info.frames.length - 1; $("load").textContent = "Tan faces are where the edge of the block cuts through bone. The block repeats on all sides, so bone that seems to float is joined to the next copy."; $("play").textContent = playing ? "Pause" : "Play"; requestAnimationFrame(tick);
-  } catch (e) { console.error(e); film("3D is not available in this browser, so this is a film of the same run."); }
+    mesh = mesher(info.n); $("t").max = info.frames.length - 1; setup(); $("load").textContent = "Tan faces are where the edge of the block cuts through bone. The block repeats on all sides, so bone that seems to float is joined to the next copy."; $("play").textContent = playing ? "Pause" : "Play"; requestAnimationFrame(tick);
+  } catch (e) { console.error(e); film("3D is not available in this browser, so this is a film of the same run."); if (info) requestAnimationFrame(tick); }
 })();
-$("play").onclick = () => { if (!info) return; playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; }; $("t").oninput = (e) => { now = +e.target.value; dirty = true; };
+$("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; }; $("t").oninput = (e) => { now = +e.target.value; dirty = true; };
 const turn = (x, y) => { touched = true; yaw += x; pitch = Math.max(-1.4, Math.min(1.4, pitch + y)); dirty = true; };
 $("bone").onpointerdown = (e) => { let x = e.clientX, y = e.clientY; const c = $("bone"); c.setPointerCapture(e.pointerId); c.onpointermove = (m) => { turn((x - m.clientX) * 0.009, (m.clientY - y) * 0.009); x = m.clientX; y = m.clientY; }; c.onpointerup = c.onpointercancel = () => { c.onpointermove = null; }; };
 $("bone").onkeydown = (e) => { const k = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, 0.12], ArrowDown: [0, -0.12] }[e.key]; if (k) { e.preventDefault(); turn(...k); } };
