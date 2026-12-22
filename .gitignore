@@ -8,3 +8,4 @@ dist/
 *.nbi
 *.nbc
 .venv/
+demo/bone.gif

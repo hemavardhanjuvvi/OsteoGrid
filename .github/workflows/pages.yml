@@ -21,6 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/configure-pages@v5
+      - run: cp docs/bone.gif demo/  # shown where 3D is not available
       - uses: actions/upload-pages-artifact@v3
         with:
           path: demo
