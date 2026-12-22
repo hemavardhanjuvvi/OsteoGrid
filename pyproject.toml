@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asthi-sim"
+version = "0.1.0"
+description = "Voxel finite elements and load-driven remodelling of trabecular bone."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Hemavardhan Juvvi" }]
+dependencies = ["numpy>=1.24", "scipy>=1.10", "numba>=0.59"]
+
+[project.optional-dependencies]
+test = ["pytest", "ruff", "matplotlib"]
+
+[project.urls]
+Homepage = "https://github.com/hemu171/Asthi"
+
+[tool.setuptools]
+packages = ["asthi"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501", "UP031", "E741", "B905", "B008"]

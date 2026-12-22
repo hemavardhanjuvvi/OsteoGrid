@@ -1,0 +1,6 @@
+Required Notice: Copyright 2026 Hemavardhan Juvvi (https://github.com/hemu171)
+
+Asthi is licensed under the PolyForm Noncommercial License 1.0.0 (LICENSE).
+Commercial licences are available from the licensor; see COMMERCIAL.md.
+
+Asthi depends on NumPy, SciPy (BSD) and Numba (BSD), which are installed separately.

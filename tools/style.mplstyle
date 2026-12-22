@@ -1,0 +1,27 @@
+figure.facecolor: white
+axes.facecolor: white
+axes.edgecolor: c8c8c8
+axes.linewidth: 0.8
+axes.spines.top: False
+axes.spines.right: False
+axes.grid: True
+axes.axisbelow: True
+grid.color: ececec
+grid.linewidth: 0.8
+text.color: 191919
+axes.labelcolor: 666666
+xtick.color: 666666
+ytick.color: 666666
+axes.titlesize: 11
+axes.titleweight: bold
+axes.titlelocation: left
+axes.titlecolor: 191919
+axes.labelsize: 9
+xtick.labelsize: 9
+ytick.labelsize: 9
+legend.frameon: False
+legend.fontsize: 9
+lines.linewidth: 2
+font.family: DejaVu Sans
+savefig.dpi: 160
+axes.prop_cycle: cycler('color', ['257de0', 'f47230', '00b894'])

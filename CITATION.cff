@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use Asthi in research or teaching, please cite it as below."
+title: "Asthi"
+abstract: "Matrix-free multigrid finite elements for micro-CT images of trabecular bone, with apparent stiffness, virtual compression tests and a mechanostat model in which bone adapts to its loads."
+type: software
+authors:
+  - family-names: "Juvvi"
+    given-names: "Hemavardhan"
+    alias: "hemu171"
+    affiliation: "BITS Pilani"
+repository-code: "https://github.com/hemu171/Asthi"
+license: PolyForm-Noncommercial-1.0.0
+date-released: "2026-12-22"
+version: "0.1.0"
+keywords:
+  - "trabecular bone"
+  - "micro finite element"
+  - "bone remodelling"
+  - "multigrid"
+  - "biomechanics"
