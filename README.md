@@ -1,6 +1,6 @@
 # OsteoGrid
 
-[![Tests](https://github.com/hemu171/OsteoGrid/actions/workflows/test.yml/badge.svg)](https://github.com/hemu171/OsteoGrid/actions/workflows/test.yml) ![Licence: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/licence-PolyForm%20Noncommercial%201.0.0-blue)
+[![Tests](https://github.com/hemavardhanjuvvi/OsteoGrid/actions/workflows/test.yml/badge.svg)](https://github.com/hemavardhanjuvvi/OsteoGrid/actions/workflows/test.yml) ![Licence: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/licence-PolyForm%20Noncommercial%201.0.0-blue)
 
 **Finite elements on bone images, and a model of bone changing shape to carry its load.**
 
@@ -10,7 +10,7 @@ Fast solves make a second thing possible: solve, let the bone change a little, s
 
 ![A block of simulated bone in 3D, thinning out, lining up with a vertical load and then turning with it](docs/bone.gif)
 
-**Turn it yourself: [hemu171.github.io/OsteoGrid](https://hemu171.github.io/OsteoGrid/).** The same run in 3D, in your browser.
+**Turn it yourself: [hemavardhanjuvvi.github.io/OsteoGrid](https://hemavardhanjuvvi.github.io/OsteoGrid/).** The same run in 3D, in your browser.
 
 ![A random sponge; the same block with vertical struts; the block after the load turned 45 degrees, with struts along the new load](docs/slices.png)
 
@@ -31,7 +31,7 @@ This is still a model result, not a measurement. See the limits below.
 ## Use it
 
 ```sh
-pip install git+https://github.com/hemu171/OsteoGrid
+pip install git+https://github.com/hemavardhanjuvvi/OsteoGrid
 ```
 
 ```python

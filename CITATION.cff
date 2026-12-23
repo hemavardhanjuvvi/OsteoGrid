@@ -6,9 +6,9 @@ type: software
 authors:
   - family-names: "Juvvi"
     given-names: "Hemavardhan"
-    alias: "hemu171"
+    alias: "hemavardhanjuvvi"
     affiliation: "BITS Pilani"
-repository-code: "https://github.com/hemu171/OsteoGrid"
+repository-code: "https://github.com/hemavardhanjuvvi/OsteoGrid"
 license: PolyForm-Noncommercial-1.0.0
 date-released: "2026-12-22"
 version: 0.3.0
