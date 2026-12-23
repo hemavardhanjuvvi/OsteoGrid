@@ -4,17 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "osteogrid-sim"
-version = "0.3.0"
+version = "0.4.0"
 description = "Voxel finite elements and load-driven remodelling of trabecular bone."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Hemavardhan Juvvi" }]
-dependencies = ["numpy>=1.24", "scipy>=1.10", "numba>=0.59"]
+dependencies = ["numpy>=1.24", "scipy>=1.10", "numba>=0.59", "tifffile"]
 
 [project.optional-dependencies]
 test = ["pytest", "ruff", "matplotlib"]
+
+[project.scripts]
+osteogrid = "osteogrid.scan:main"
 
 [project.urls]
 Homepage = "https://github.com/hemavardhanjuvvi/OsteoGrid"

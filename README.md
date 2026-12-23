@@ -14,6 +14,39 @@ Fast solves make a second thing possible: solve, let the bone change a little, s
 
 ![A random sponge; the same block with vertical struts; the block after the load turned 45 degrees, with struts along the new load](docs/slices.png)
 
+## A real sample, against another solver
+
+![A 3.9 mm cube of human trabecular bone, coloured by the strain in the tissue](docs/real_bone.png)
+
+This is human bone from the Living Human Digital Library, scanned at 19.5 µm. The authors of [ciclope](https://github.com/gianthk/ciclope) published the scan, their steps, and the force that CalculiX found when they squeezed it. OsteoGrid builds the same 247 062 voxels and does the same test:
+
+| One end glued, tissue at 18 GPa | Apparent modulus |
+|---|---|
+| CalculiX, by the authors of ciclope | 1585.3 MPa |
+| OsteoGrid, 27 iterations, about 40 s on two cores | 1585.3 MPa |
+
+The two programs share no code. `python examples/real_bone.py` downloads the scan and repeats the comparison, and so does the test suite on every change.
+
+The colours show how uneven the work is. A tenth of the bone stores 46 % of the elastic energy, and the idlest half stores 8 %.
+
+Your own scan takes one line. It reads a multi-page TIFF, a folder of slices or a NumPy file:
+
+```sh
+pip install git+https://github.com/hemu171/OsteoGrid
+osteogrid slices/ --voxel 0.0195 --smooth 1 --coarsen 2 --threshold 63
+```
+
+```
+threshold  63
+sample     3.90 x 3.90 x 3.90 mm
+BV/TV      23.5 %
+Tb.Th      0.250 ± 0.107 mm
+Tb.Sp      0.852 mm
+Conn.D     3.22 /mm³
+fabric     1.79, along 0.69, -0.61, -0.39
+stiffness  x 1348  y 745  z 749 MPa (smooth platens, tissue at 18000 MPa)
+```
+
 ## What the model does with a load
 
 ![Bone fraction, stiffness and grain angle against remodelling step, for three random starts](docs/adaptation.png)
@@ -66,7 +99,8 @@ Stresses are in MPa in Voigt order, each with how many cycles it gets relative t
 
 - **Matrix-free.** `K u` is computed brick by brick with one shared element matrix. A solve needs less than 400 bytes per voxel at its peak, and a test holds it to that. By that measure a 256³ image needs about 6 GB; I have run up to 128³.
 - **Multigrid, built the right way.** Coarse grids use Galerkin operators, `P' K P`. Averaging the moduli instead would make a thin strut look like a weak continuum, and the coarse grids would stop helping. The smoother is a Chebyshev polynomial, and the coarsest grid is solved exactly.
-- **Periodic.** The cube repeats in every direction, which is what you want for a stiffness matrix. `compress` builds the laboratory test out of it instead, by mirroring the sample so the platens become symmetry planes and leaving a gap so the sides are free.
+- **Periodic.** The cube repeats in every direction, which is what you want for a stiffness matrix. `compress` builds the laboratory test out of it instead, by mirroring the sample so the platens become symmetry planes and leaving a gap so the sides are free. Glued ends stand on a thin plate of nearly rigid voxels.
+- **Thickness** is the diameter of the largest ball that fits in the bone and covers a point (Hildebrand and Rüegsegger, 1997), as in other bone software.
 - **Surfaces only.** Bone is added and removed at surfaces, by moving them with an upwind gradient. Nothing appears in the middle of the marrow. After each move the surface is sharpened back to about two voxels without changing the amount of bone.
 - The hot loops are Numba, threaded over slabs so no two threads touch the same node.
 
@@ -84,7 +118,9 @@ The right-hand column is the hard case, because a strut two voxels thick disappe
 
 | Check | Agreement |
 |---|---|
+| Real human bone against a published CalculiX result | 0.01 % |
 | Stiffness against assembling the whole matrix and solving it directly | 10⁻⁸ |
+| Compression with glued ends against a direct solve | 3 × 10⁻⁴ |
 | A layered material against the exact Backus average (all five constants) | exact to solver tolerance |
 | A cube with a spherical pore against Mori-Tanaka | 3 % |
 | Porous structures against the Hashin-Shtrikman upper bound | never exceeded |
@@ -94,6 +130,7 @@ The right-hand column is the hard case, because a strut two voxels thick disappe
 | Multigrid iterations for one shape in finer voxels, 16³ to 64³ | no growth |
 | Sharpening a smeared surface | volume kept to 10⁻⁹ |
 | Peak memory of a solve | under 400 bytes per voxel |
+| Thickness of plates, then of round struts | within 0.4 voxel, then up to 1.3 voxels thin |
 
 ## Limits
 
@@ -102,7 +139,8 @@ The right-hand column is the hard case, because a strut two voxels thick disappe
 - Tissue is linear elastic and isotropic, one modulus for all of it. Real bone is anisotropic at tissue level and damages.
 - Grey voxels are treated as a weaker solid in proportion to density. Below 0.05 they are holes, so a dissolving strut vanishes rather than thinning to a film.
 - Loads are static stresses with cycle weights. Nothing here knows about fatigue, remodelling rate per bone surface, or the cells.
-- `compress` applies a uniform strain to the mirrored cell, so it is a frictionless platen test. A real test has friction at the platens and end artefacts.
+- `compress` has perfectly smooth or perfectly glued ends. A real test lies in between, and its cut faces are damaged.
+- Agreement with CalculiX shows that the equations are solved correctly. It does not show that the bone would behave this way. That needs a mechanical test of the same sample.
 
 ## Licence
 

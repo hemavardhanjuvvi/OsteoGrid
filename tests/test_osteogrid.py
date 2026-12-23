@@ -1,17 +1,34 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import gc
 import itertools
+import json
+import os
+import sys
 import tracemalloc
 import weakref
+from pathlib import Path
 
 import numpy as np
 import pytest
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-from osteogrid import Bone, Mechanostat, PeriodicCell, angle_between, compress, fabric, largest_component, rotate_stress
+from osteogrid import (
+    Bone,
+    Mechanostat,
+    PeriodicCell,
+    analyse,
+    angle_between,
+    compress,
+    connectivity,
+    fabric,
+    largest_component,
+    local_thickness,
+    rotate_stress,
+)
 from osteogrid.fem import NODES, element_matrices, isotropic
 from osteogrid.remodel import sharpen
+from osteogrid.scan import main, otsu, read
 
 RNG = np.random.default_rng(0)
 
@@ -245,3 +262,106 @@ def test_even_sizes_only():
         compress(np.ones((4, 4, 6)))
     for shape in itertools.permutations((8, 4, 12)):
         PeriodicCell(np.ones(shape)).solve([1, 0, 0, 0, 0, 0])
+
+
+# -- a sample between platens, and a scan from file to report --------------------------------------
+
+
+def test_gluing_the_ends():
+    e = np.full((12, 12, 12), 10.0)
+    for how in ("glued", "glued below"):
+        # Without Poisson's effect nothing pushes sideways, so glue makes no difference.
+        assert compress(e, nu=0.0, tol=1e-8, platens=how).apparent_modulus == pytest.approx(10, rel=1e-3)
+    smooth, below, both = (compress(e, nu=0.3, tol=1e-8, platens=p).apparent_modulus for p in ("smooth", "glued below", "glued"))
+    confined = 10 * 0.7 / (1.3 * 0.4)
+    assert smooth == pytest.approx(10, rel=1e-6) and smooth < below < both < confined
+    # The disturbance dies out within about a width, so in a tall column it hardly counts.
+    tall = compress(np.full((4, 4, 40), 10.0), nu=0.3, platens="glued").apparent_modulus
+    assert 10 < tall < 10.2 < both
+    with pytest.raises(ValueError):
+        compress(e, platens="sticky")
+    with pytest.raises(ValueError):
+        compress(np.ones((8, 8, 7)), platens="glued")
+
+
+def test_glued_column_against_a_direct_solve():
+    """Same bricks, assembled and solved with the ends held explicitly. No mirror, no periodic cell, no plates."""
+    e = np.zeros((6, 6, 6))
+    e[1:5, 1:4, :] = 5 + 5 * np.random.default_rng(3).random((4, 3, 6))
+    ke = element_matrices(0.3)[0]
+    n = np.array(e.shape) + 1
+    idx = np.arange(n.prod()).reshape(n)
+    cells = np.argwhere(e > 0)
+    dof = np.stack([3 * idx[tuple((cells + o).T)] for o in NODES], 1)[:, :, None] + np.arange(3)
+    dof = dof.reshape(len(cells), 24)
+    data = e[tuple(cells.T)][:, None, None] * ke
+    k = sp.coo_matrix((data.ravel(), (np.repeat(dof, 24, 1).ravel(), np.tile(dof, (1, 24)).ravel())), shape=(3 * idx.size,) * 2).tocsr()
+    u, used = np.zeros(3 * idx.size), np.unique(dof)
+    top, bottom = idx[:, :, -1].ravel(), idx[:, :, 0].ravel()
+    for held, how in (([bottom], "glued below"), ([bottom, top], "glued")):
+        fixed = np.unique(np.concatenate([3 * h + c for h in held for c in range(3)] + [3 * top + 2]))
+        u[:] = 0
+        u[3 * top + 2] = -1.0 * e.shape[2]
+        free = np.setdiff1d(used, fixed)
+        u[free] = spla.spsolve(k[free][:, free].tocsc(), -(k[free] @ u))
+        direct = (u @ (k @ u)) / e.size
+        assert compress(e, tol=1e-9, platens=how).apparent_modulus == pytest.approx(direct, rel=3e-4)
+
+
+def test_local_thickness_of_known_shapes():
+    for w in (2, 3, 4, 7, 8):
+        plate = np.zeros((32, 20, 20), bool)
+        plate[9 : 9 + w] = True
+        t = local_thickness(plate)
+        assert t[plate] == pytest.approx(w, abs=0.35) and not t[~plate].any()
+    x, y, _ = np.indices((40, 40, 16)) - 19.5
+    for d in (6, 10, 18):
+        rod = np.hypot(x, y) < d / 2
+        assert -1.3 < local_thickness(rod)[rod].mean() - d < 0.3
+    # Two plates of different thickness: each keeps its own.
+    two = np.zeros((40, 16, 16), bool)
+    two[5:9], two[20:30] = True, True
+    t = local_thickness(two)
+    assert t[6].mean() < 4.4 and t[25].mean() > 9.9
+    # Across the edge of a periodic image the plate is whole.
+    split = np.roll(two, 14, axis=0)
+    assert np.roll(local_thickness(split, periodic=True), -14, axis=0) == pytest.approx(local_thickness(two, periodic=True))
+
+
+def test_connectivity_counts_loops():
+    x, y, z = np.indices((40, 40, 40)) - 19.5
+    ring = (np.hypot(x, y) - 12) ** 2 + z**2 < 9
+    ball = x**2 + y**2 + z**2 < 100
+    assert (connectivity(ring), connectivity(ball)) == (1, 0)
+    assert connectivity(ring | ((abs(x) < 2) & (abs(z) < 2) & (abs(y) < 12))) == 2  # one strut across makes two loops
+
+
+def test_report_from_a_file(tmp_path, capsys):
+    tifffile = pytest.importorskip("tifffile")
+    bone = gyroid(24, 0.3)
+    grey = (40 + 150 * bone + 5 * RNG.standard_normal(bone.shape)).astype(np.uint8)
+    (tmp_path / "slices").mkdir()
+    for i, s in enumerate(grey):
+        tifffile.imwrite(tmp_path / "slices" / f"s_{i:03d}.tif", s)
+    tifffile.imwrite(tmp_path / "all.tif", grey)
+    np.save(tmp_path / "all.npy", grey)
+    for name in ("slices", "all.tif", "all.npy"):
+        assert (read(tmp_path / name) == grey).all()
+    assert ((grey > otsu(grey)) == (bone > 0)).all()
+    main([str(tmp_path / "slices"), "--voxel", "0.05", "--axes", "z", "--json"])
+    r = json.loads(capsys.readouterr().out)
+    direct = analyse(bone > 0, 0.05, axes="z")
+    assert r["apparent_modulus"]["z"] == pytest.approx(direct.apparent_modulus["z"], rel=1e-6)
+    assert r["volume_fraction"] == pytest.approx(0.3, abs=0.01) and r["size"] == pytest.approx([1.2] * 3)
+    assert "BV/TV" in str(direct)
+
+
+@pytest.mark.skipif("OSTEOGRID_SCAN" not in os.environ, reason="set OSTEOGRID_SCAN to a folder; examples/real_bone.py fills it")
+def test_real_bone_against_calculix():
+    sys.path.insert(0, str(Path(__file__).parent.parent / "examples"))
+    from real_bone import FORCE, SHORTENING, VOXEL, scan, segment
+
+    bone = segment(scan(Path(os.environ["OSTEOGRID_SCAN"])))
+    assert bone.sum() == 247_062
+    calculix = FORCE / (200 * VOXEL) / SHORTENING
+    assert compress(bone * 18_000.0, axis=0, platens="glued below").apparent_modulus == pytest.approx(calculix, rel=1e-3)
