@@ -32,7 +32,7 @@ The colours show how uneven the work is. A tenth of the bone stores 46 % of the 
 Your own scan takes one line. It reads a multi-page TIFF, a folder of slices or a NumPy file:
 
 ```sh
-pip install git+https://github.com/hemu171/OsteoGrid
+pip install git+https://github.com/hemavardhanjuvvi/OsteoGrid
 osteogrid slices/ --voxel 0.0195 --smooth 1 --coarsen 2 --threshold 63
 ```
 
