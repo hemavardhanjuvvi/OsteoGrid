@@ -36,6 +36,8 @@ def read(path: str | Path) -> np.ndarray:
 
 def otsu(image: np.ndarray, bins: int = 256) -> float:
     """The threshold that splits the grey values into the two most compact groups."""
+    if not image.size or image.min() == image.max():
+        raise ValueError("the image has a single grey value, so there is nothing to split; give a threshold")
     n, edges = np.histogram(image, bins)
     x = (edges[1:] + edges[:-1]) / 2
     below, total = np.cumsum(n), n.sum()
@@ -80,12 +82,15 @@ def analyse(bone: np.ndarray, voxel: float = 1.0, modulus: float = 18_000.0, pla
 
     x, y and z are the array's own axes, in that order, so x runs through the slices of a stack.
     """
+    if not (0 < voxel < np.inf and 0 < modulus < np.inf):
+        raise ValueError(f"voxel size and modulus must be positive, got {voxel:g} and {modulus:g}")
     bone = np.asarray(bone, bool)
-    whole = bone.sum()
-    if not whole:
-        raise ValueError("no bone in the image")
+    if min(bone.shape) < 4:
+        raise ValueError(f"need at least 4 voxels along every axis, got shape {bone.shape}")
     # Slices beyond a multiple of four would not fit the solver. They are cut off the far side.
     bone = bone[tuple(slice(n - n % 4) for n in bone.shape)]
+    if not bone.any():
+        raise ValueError("no bone in the image")
     kept = largest_component(bone, periodic=False)
     dropped = 1 - kept.sum() / bone.sum()
     th = local_thickness(kept)[kept]
@@ -111,6 +116,12 @@ def main(argv=None) -> None:
     a = p.parse_args(argv)
     if not a.axes or set(a.axes) - set("xyz"):
         p.error("--axes takes the letters x, y and z")
+    if not 0 < a.voxel < np.inf or not 0 < a.modulus < np.inf:
+        p.error("--voxel and --modulus must be positive")
+    if a.coarsen < 1:
+        p.error("--coarsen must be 1 or more")
+    if not 0 <= a.smooth < np.inf:
+        p.error("--smooth cannot be negative")
     image = read(a.scan).astype(np.float32)
     if a.smooth:
         from scipy.ndimage import gaussian_filter

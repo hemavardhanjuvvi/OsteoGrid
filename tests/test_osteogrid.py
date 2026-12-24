@@ -356,6 +356,27 @@ def test_report_from_a_file(tmp_path, capsys):
     assert "BV/TV" in str(direct)
 
 
+def test_unusable_scans_and_options_are_refused(tmp_path, capsys):
+    with pytest.raises(ValueError, match="at least 4 voxels"):
+        analyse(np.ones((3, 16, 16)))
+    with pytest.raises(ValueError, match="no bone"):
+        analyse(np.zeros((8, 8, 8)))
+    only_in_the_cut_slice = np.zeros((9, 8, 8))
+    only_in_the_cut_slice[8] = 1
+    with pytest.raises(ValueError, match="no bone"):
+        analyse(only_in_the_cut_slice)
+    with pytest.raises(ValueError, match="positive"):
+        analyse(np.ones((8, 8, 8)), voxel=-0.02)
+    with pytest.raises(ValueError, match="single grey value"):
+        otsu(np.full((8, 8, 8), 7))
+    np.save(tmp_path / "scan.npy", gyroid(16, 0.4))
+    for bad in (["--voxel", "-0.02"], ["--voxel", "0"], ["--voxel", "nan"], ["--voxel", "1", "--coarsen", "0"],
+                ["--voxel", "1", "--coarsen", "-2"], ["--voxel", "1", "--smooth", "-1"], ["--voxel", "1", "--modulus", "0"]):  # fmt: skip
+        with pytest.raises(SystemExit) as e:
+            main([str(tmp_path / "scan.npy"), *bad])
+        assert e.value.code == 2 and bad[-2] in capsys.readouterr().err
+
+
 @pytest.mark.skipif("OSTEOGRID_SCAN" not in os.environ, reason="set OSTEOGRID_SCAN to a folder; examples/real_bone.py fills it")
 def test_real_bone_against_calculix():
     sys.path.insert(0, str(Path(__file__).parent.parent / "examples"))

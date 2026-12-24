@@ -2,7 +2,7 @@ name: Demo page
 on:
   push:
     branches: [main]
-    paths: ["demo/**", ".github/workflows/pages.yml"]
+    paths: ["demo/**", "docs/bone.gif", ".github/workflows/pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read
