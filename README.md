@@ -29,7 +29,7 @@ The two programs share no code. `python examples/real_bone.py` downloads the sca
 
 The colours show how uneven the work is. A tenth of the bone stores 46 % of the elastic energy, and the idlest half stores 8 %.
 
-Your own scan takes one line. It reads a multi-page TIFF, a folder of slices or a NumPy file:
+Your own scan takes one line. It reads a multi-page TIFF, a folder of slices or a NumPy file, with at least 4 voxels along every axis after coarsening:
 
 ```sh
 pip install git+https://github.com/hemavardhanjuvvi/OsteoGrid
